@@ -1,24 +1,24 @@
 #!/bin/bash
-# purge-old-realm-groups.sh
+# purge-old-realm-groups.sh  (v2 - fixes reserved GROUPS variable)
 # Examples:
-#   ./purge-old-realm-groups.sh OLDREALM            # dry run: list groups + users with that suffix
-#   ./purge-old-realm-groups.sh OLDREALM --apply    # back up user.cfg, then delete them
+#   ./purge-old-realm-groups.sh FSC-AD            # dry run: list groups + users with that suffix
+#   ./purge-old-realm-groups.sh FSC-AD --apply    # back up user.cfg, then delete them
 set -euo pipefail
-OLD="${1:?Usage: $0 <old-realm-suffix> [--apply]}"; APPLY="${2:-}"
+OLD="${1:?Usage: $0 <old-realm> [--apply]}"; APPLY="${2:-}"
 [[ "$OLD" =~ ^(pam|pve)$ ]] && { echo "Refusing built-in realm"; exit 1; }
 CFG=/etc/pve/user.cfg
-CUR=$(grep -E '^ad: ' /etc/pve/domains.cfg | awk '{print $2}' | paste -sd,)
-echo "Current AD realm(s): $CUR  (these are NOT touched)"
-[[ ",$CUR," == *",$OLD,"* ]] && { echo "'$OLD' is a live realm - use realm sync instead"; exit 1; }
+CUR=$(grep -E '^ad: ' /etc/pve/domains.cfg | awk '{print $2}' | paste -sd, || true)
+echo "Current AD realm(s): ${CUR:-none}  (not touched)"
+if [[ ",$CUR," == *",$OLD,"* ]]; then echo "'$OLD' is a live realm - use realm sync instead"; exit 1; fi
 
-mapfile -t GROUPS < <(awk -F: -v s="-$OLD" '/^group:/ && substr($2,length($2)-length(s)+1)==s {print $2}' "$CFG")
-mapfile -t USERS  < <(awk -F: -v s="@$OLD" '/^user:/  && substr($2,length($2)-length(s)+1)==s {print $2}' "$CFG")
-echo "Groups: ${#GROUPS[@]}   Users: ${#USERS[@]}"
-printf '  G %s\n' "${GROUPS[@]:-}" | head -20; printf '  U %s\n' "${USERS[@]:-}" | head -20
-[[ "$APPLY" == --apply ]] || { echo "Dry run only (first 20 shown). Re-run with --apply."; exit 0; }
+mapfile -t REALM_GRPS  < <(awk -F: -v s="-$OLD" '/^group:/ && substr($2,length($2)-length(s)+1)==s {print $2}' "$CFG")
+mapfile -t REALM_USERS < <(awk -F: -v s="@$OLD" '/^user:/  && substr($2,length($2)-length(s)+1)==s {print $2}' "$CFG")
+echo "Groups: ${#REALM_GRPS[@]}   Users: ${#REALM_USERS[@]}"
+for g in "${REALM_GRPS[@]:0:20}";  do echo "  G $g"; done
+for u in "${REALM_USERS[@]:0:20}"; do echo "  U $u"; done
+if [[ "$APPLY" != --apply ]]; then echo "Dry run only (first 20 of each shown). Re-run with --apply."; exit 0; fi
 
 cp -a "$CFG" "/root/user.cfg.bak.$(date +%F-%H%M%S)"
-for g in "${GROUPS[@]}"; do [[ -n "$g" ]] && pveum group delete "$g"; done
-for u in "${USERS[@]}";  do [[ -n "$u" ]] && pveum user delete  "$u"; done
-echo "Done. Remaining groups by suffix:"
-awk -F: '/^group:/{n=split($2,a,"-"); print a[n]}' "$CFG" | sort | uniq -c | sort -rn
+for g in "${REALM_GRPS[@]}";  do [[ -n "$g" ]] && pveum group delete "$g" && echo "Deleted group $g"; done
+for u in "${REALM_USERS[@]}"; do [[ -n "$u" ]] && pveum user delete  "$u" && echo "Deleted user  $u"; done
+echo "Remaining: $(grep -c -- "-$OLD:" "$CFG" || true) group lines, $(grep -c -- "@$OLD:" "$CFG" || true) user lines for $OLD"
