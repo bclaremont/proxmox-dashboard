@@ -1,0 +1,5 @@
+(&(objectCategory=person)(objectClass=user)(|(memberOf:1.2.840.113556.1.4.1941:=CN=GROUP1,OU=Groups,DC=corp,DC=example,DC=com)(memberOf:1.2.840.113556.1.4.1941:=CN=GROUP2,OU=Groups,DC=corp,DC=example,DC=com))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))
+
+
+
+(&(objectClass=group)(|(cn=GROUP1)(cn=GROUP2)))
