@@ -1,0 +1,24 @@
+#!/bin/bash
+# purge-old-realm-groups.sh
+# Examples:
+#   ./purge-old-realm-groups.sh OLDREALM            # dry run: list groups + users with that suffix
+#   ./purge-old-realm-groups.sh OLDREALM --apply    # back up user.cfg, then delete them
+set -euo pipefail
+OLD="${1:?Usage: $0 <old-realm-suffix> [--apply]}"; APPLY="${2:-}"
+[[ "$OLD" =~ ^(pam|pve)$ ]] && { echo "Refusing built-in realm"; exit 1; }
+CFG=/etc/pve/user.cfg
+CUR=$(grep -E '^ad: ' /etc/pve/domains.cfg | awk '{print $2}' | paste -sd,)
+echo "Current AD realm(s): $CUR  (these are NOT touched)"
+[[ ",$CUR," == *",$OLD,"* ]] && { echo "'$OLD' is a live realm - use realm sync instead"; exit 1; }
+
+mapfile -t GROUPS < <(awk -F: -v s="-$OLD" '/^group:/ && substr($2,length($2)-length(s)+1)==s {print $2}' "$CFG")
+mapfile -t USERS  < <(awk -F: -v s="@$OLD" '/^user:/  && substr($2,length($2)-length(s)+1)==s {print $2}' "$CFG")
+echo "Groups: ${#GROUPS[@]}   Users: ${#USERS[@]}"
+printf '  G %s\n' "${GROUPS[@]:-}" | head -20; printf '  U %s\n' "${USERS[@]:-}" | head -20
+[[ "$APPLY" == --apply ]] || { echo "Dry run only (first 20 shown). Re-run with --apply."; exit 0; }
+
+cp -a "$CFG" "/root/user.cfg.bak.$(date +%F-%H%M%S)"
+for g in "${GROUPS[@]}"; do [[ -n "$g" ]] && pveum group delete "$g"; done
+for u in "${USERS[@]}";  do [[ -n "$u" ]] && pveum user delete  "$u"; done
+echo "Done. Remaining groups by suffix:"
+awk -F: '/^group:/{n=split($2,a,"-"); print a[n]}' "$CFG" | sort | uniq -c | sort -rn
